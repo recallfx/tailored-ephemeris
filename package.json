@@ -17,7 +17,12 @@
     }
   },
   "files": [
-    "pkg/"
+    "pkg/tailored_ephemeris.js",
+    "pkg/tailored_ephemeris.d.ts",
+    "pkg/tailored_ephemeris_bg.wasm",
+    "pkg/tailored_ephemeris_bg.wasm.d.ts",
+    "pkg/package.json",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "keywords": [
     "ephemeris",
@@ -25,5 +30,9 @@
     "wasm",
     "horoscope",
     "astronomy"
-  ]
+  ],
+  "scripts": {
+    "build": "wasm-pack build --target web --features wasm && node scripts/package.mjs",
+    "test": "node tests/wasm.mjs"
+  }
 }

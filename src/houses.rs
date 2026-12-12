@@ -4,18 +4,28 @@
 
 use crate::constants::*;
 use crate::math::*;
-use crate::{delta_t, Houses, Result};
+use crate::{delta_t, Error, Houses, Result};
 
 /// Calculate Placidus house cusps
 pub fn calc_houses_placidus(jd_ut: f64, lat: f64, lon: f64) -> Result<Houses> {
+    crate::validate_jd(jd_ut)?;
+    if !(-180.0..=180.).contains(&lon) || !(-90.0..=90.).contains(&lat) {
+        return Err(Error::CalculationError("invalid coordinates".into()));
+    }
     // Convert to ephemeris time
     let jd_et = jd_ut + delta_t(jd_ut);
 
     // Obliquity of ecliptic
-    let eps = obliquity(jd_et);
+    let (psi, deps) = nutation(jd_et);
+    let eps = obliquity(jd_et) + deps.to_radians();
+    if lat.abs() >= 90. - eps.to_degrees() {
+        return Err(Error::CalculationError(
+            "Placidus undefined at polar latitudes".into(),
+        ));
+    }
 
     // ARMC (local sidereal time in degrees)
-    let armc_deg = armc(jd_ut, lon);
+    let armc_deg = deg_norm(armc(jd_ut, lon) + psi * eps.cos());
     let armc_rad = armc_deg * DEG_TO_RAD;
 
     // Latitude in radians
@@ -28,7 +38,7 @@ pub fn calc_houses_placidus(jd_ut: f64, lat: f64, lon: f64) -> Result<Houses> {
     let asc = calc_ascendant(armc_rad, lat_rad, eps);
 
     // Calculate intermediate cusps using Placidus method
-    let cusps = calc_placidus_cusps(armc_deg, lat_rad, eps, mc, asc);
+    let cusps = calc_placidus_cusps(armc_deg, lat_rad, eps, mc, asc)?;
 
     // Calculate Vertex
     let vertex = calc_vertex(armc_rad, lat_rad, eps);
@@ -97,7 +107,7 @@ fn calc_vertex(armc: f64, lat: f64, eps: f64) -> f64 {
 /// Uses the Swiss Ephemeris algorithm: for each intermediate cusp, iterate
 /// on the Placidus proportional semi-arc condition using pole-height
 /// refinement via `asc1_deg`.
-fn calc_placidus_cusps(armc_deg: f64, lat: f64, eps: f64, mc: f64, asc: f64) -> [f64; 13] {
+fn calc_placidus_cusps(armc_deg: f64, lat: f64, eps: f64, mc: f64, asc: f64) -> Result<[f64; 13]> {
     let mut cusps = [0.0; 13];
 
     // Cusp 1 = Ascendant
@@ -144,7 +154,7 @@ fn calc_placidus_cusps(armc_deg: f64, lat: f64, eps: f64, mc: f64, asc: f64) -> 
     for (cusp_num, offset, divisor, initial_f) in cusp_params {
         let rectasc = deg_norm(armc_deg + offset);
         cusps[cusp_num] =
-            placidus_cusp_deg(rectasc, tan_lat, sin_eps, cos_eps, divisor, initial_f);
+            placidus_cusp_deg(rectasc, tan_lat, sin_eps, cos_eps, divisor, initial_f)?;
     }
 
     // Opposite cusps
@@ -153,7 +163,7 @@ fn calc_placidus_cusps(armc_deg: f64, lat: f64, eps: f64, mc: f64, asc: f64) -> 
     cusps[8] = deg_norm(cusps[2] + 180.0);
     cusps[9] = deg_norm(cusps[3] + 180.0);
 
-    cusps
+    Ok(cusps)
 }
 
 /// Compute a single Placidus intermediate cusp (in degrees).
@@ -170,7 +180,7 @@ fn placidus_cusp_deg(
     cos_eps: f64,
     divisor: f64,
     initial_f: f64,
-) -> f64 {
+) -> Result<f64> {
     const VERY_SMALL: f64 = 1e-15;
     const CONVERGENCE: f64 = 1.0 / 360000.0; // ~0.01 arcsecond
     const MAX_ITER: usize = 100;
@@ -187,16 +197,13 @@ fn placidus_cusp_deg(
 
         if tan_decl.abs() < VERY_SMALL {
             // Cusp is on the equator — degenerate case
-            cusp = rectasc;
-            break;
+            return Ok(rectasc);
         }
 
         // Ascensional difference: AD = asin(tan(lat) * tan(decl))
         let ad_arg = tan_lat * tan_decl;
         if ad_arg.abs() > 1.0 {
-            // Circumpolar — Placidus fails, fall back to equal cusp
-            cusp = rectasc;
-            break;
+            return Err(Error::CalculationError("circumpolar cusp".into()));
         }
         let ad = ad_arg.asin(); // radians
 
@@ -212,13 +219,13 @@ fn placidus_cusp_deg(
             let diff = (cusp - prev_cusp).abs();
             let diff = if diff > 180.0 { 360.0 - diff } else { diff };
             if diff < CONVERGENCE {
-                break;
+                return Ok(cusp);
             }
         }
         prev_cusp = cusp;
     }
 
-    cusp
+    Err(Error::CalculationError("Placidus did not converge".into()))
 }
 
 /// Convert right ascension to ecliptic longitude for RA in [0°, 90°].
@@ -341,14 +348,20 @@ mod tests {
         let houses = calc_houses_placidus(jd, 51.5074, -0.1278).unwrap();
 
         // ASC should be ~24° (Aries), not ~204° (Libra)
-        assert!((houses.ascendant - 24.01).abs() < 0.5,
-            "ASC was {}°, expected ~24.01°", houses.ascendant);
+        assert!(
+            (houses.ascendant - 24.01).abs() < 0.5,
+            "ASC was {}°, expected ~24.01°",
+            houses.ascendant
+        );
 
         // MC should be ~280° (Capricorn), not ~100° (Cancer)
         // Tolerance of 1.0° accounts for VSOP87 vs Swiss Ephemeris differences
         // in obliquity and delta-T models
-        assert!((houses.mc - 280.47).abs() < 1.0,
-            "MC was {}°, expected ~280.47°", houses.mc);
+        assert!(
+            (houses.mc - 280.47).abs() < 1.0,
+            "MC was {}°, expected ~280.47°",
+            houses.mc
+        );
     }
 
     #[test]
@@ -367,6 +380,6 @@ mod tests {
         let asc = calc_ascendant(0.0, lat, eps);
 
         // ASC should be in a reasonable range
-        assert!(asc >= 0.0 && asc < TWOPI);
+        assert!((0.0..TWOPI).contains(&asc));
     }
 }

@@ -191,6 +191,12 @@ impl SinCosTable {
     }
 }
 
+/// IAU 2000B nutation in longitude and obliquity, in degrees.
+pub(crate) fn nutation(jd: f64) -> (f64, f64) {
+    let (psi,eps)=sofars::pnp::nut00b(J2000,jd-J2000);
+    (psi.to_degrees(),eps.to_degrees())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

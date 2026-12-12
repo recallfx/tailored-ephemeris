@@ -103,6 +103,7 @@ fn test_multi_era_accuracy() {
                 Planet::Uranus => "Uranus",
                 Planet::Neptune => "Neptune",
                 Planet::Pluto => "Pluto",
+                Planet::MeanNode => "MeanNode",
                 Planet::TrueNode => "TrueNode",
                 Planet::Earth => "Earth",
             };
@@ -150,17 +151,21 @@ fn test_multi_era_accuracy() {
     println!("\nInner planets max error: {:.1}\" ({:.2}')", inner_max, inner_max / 60.0);
     println!("Outer planets max error: {:.1}\" ({:.2}')", outer_max, outer_max / 60.0);
 
-    // Inner planets should be < 5 arcmin across all eras
-    assert!(inner_max < 300.0, "Inner planet error exceeds 5 arcmin");
-    // Outer planets can have up to 2 degrees for dates far from J2000
-    assert!(outer_max < 7200.0, "Outer planet error exceeds 2 degrees");
+    for (year, name, error) in all_errors {
+        let limit = match name {
+            "Moon" => 20.,
+            "TrueNode" => 60.,
+            _ => 5.,
+        };
+        assert!(error < limit, "{year} {name} error {error} arcsec");
+    }
 }
 
 #[test]
-fn test_monthly_samples_modern_era() {
-    // Test every month from 1980 to 2040 (modern era, higher accuracy expected)
+fn test_quarterly_position_ranges() {
+    // Range checks only. scripts/verify.py compares each month with Swiss Ephemeris.
     println!("\n{}", "=".repeat(60));
-    println!(" Monthly Accuracy Test (1980-2040) ");
+    println!(" Quarterly Range Test (1980-2040) ");
     println!("{}", "=".repeat(60));
 
     let mut max_inner_error = 0.0f64;

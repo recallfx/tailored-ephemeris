@@ -7,6 +7,37 @@ use wasm_bindgen::prelude::*;
 
 use crate::{astrology, calc_houses, calc_ut, constants, julian, Houses, Planet, Position};
 
+#[wasm_bindgen(typescript_custom_section)]
+const TYPES: &str = r#"
+export interface Position {
+  longitude: number; latitude: number; distance: number;
+  longitudeSpeed: number; latitudeSpeed: number; distanceSpeed: number;
+}
+export interface Houses {
+  cusps: number[]; ascendant: number; mc: number; armc: number; vertex: number;
+}
+export interface PlanetPosition {
+  planetKey: string; longitude: number; latitude: number; distance: number;
+  signKey: string; signDegree: number; isRetrograde: boolean; speed: number;
+}
+export interface Aspect {
+  planet1Key: string; planet2Key: string; aspectKey: string; orb: number; isApplying: boolean;
+}
+export interface NatalChart {
+  planets: PlanetPosition[]; houses: {houseNumber: number; cuspLongitude: number; signKey: string; signDegree: number}[];
+  ascendant: number; midheaven: number; northNode: {longitude: number; signKey: string; signDegree: number};
+}
+export type OrbConfig = Partial<Record<'conjunction'|'opposition'|'square'|'trine'|'sextile'|'quincunx'|'semiSextile'|'semiSquare'|'sesquiquadrate'|'quintile', number>>;
+"#;
+
+fn js(value: &impl Serialize) -> Result<JsValue, JsError> {
+    Ok(serde_wasm_bindgen::to_value(value)?)
+}
+
+fn planet(id: i32) -> Result<Planet, JsError> {
+    Planet::from_i32(id).ok_or_else(|| JsError::new("Invalid planet identifier"))
+}
+
 /// Planet position result for JavaScript
 #[derive(Serialize, Deserialize)]
 pub struct JsPosition {
@@ -15,6 +46,10 @@ pub struct JsPosition {
     pub distance: f64,
     #[serde(rename = "longitudeSpeed")]
     pub longitude_speed: f64,
+    #[serde(rename = "latitudeSpeed")]
+    pub latitude_speed: f64,
+    #[serde(rename = "distanceSpeed")]
+    pub distance_speed: f64,
 }
 
 impl From<Position> for JsPosition {
@@ -24,6 +59,8 @@ impl From<Position> for JsPosition {
             latitude: p.latitude,
             distance: p.distance,
             longitude_speed: p.speed_longitude,
+            latitude_speed: p.speed_latitude,
+            distance_speed: p.speed_distance,
         }
     }
 }
@@ -74,10 +111,13 @@ pub fn swe_julday(year: i32, month: i32, day: i32, hour: f64, gregflag: Option<i
 /// * `gregflag` - Calendar flag: 1 for Gregorian (default), 0 for Julian
 ///
 /// # Returns
-/// Object with year, month, day, hour
-#[wasm_bindgen(js_name = swe_revjul)]
-pub fn swe_revjul(jd: f64, gregflag: Option<i32>) -> JsValue {
+/// Map with year, month, day, hour
+#[wasm_bindgen(js_name = swe_revjul, unchecked_return_type="Map<string, number>")]
+pub fn swe_revjul(jd: f64, gregflag: Option<i32>) -> Result<JsValue, JsError> {
     let flag = gregflag.unwrap_or(constants::SE_GREG_CAL);
+    if !jd.is_finite() {
+        return Err(JsError::new("Invalid Julian date"));
+    }
     let (year, month, day, hour) = julian::revjul(jd, flag);
 
     let result = serde_json::json!({
@@ -87,7 +127,7 @@ pub fn swe_revjul(jd: f64, gregflag: Option<i32>) -> JsValue {
         "hour": hour
     });
 
-    serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::NULL)
+    js(&result)
 }
 
 /// Calculate planet position
@@ -99,23 +139,10 @@ pub fn swe_revjul(jd: f64, gregflag: Option<i32>) -> JsValue {
 ///
 /// # Returns
 /// Position object with longitude, latitude, distance, longitudeSpeed
-#[wasm_bindgen(js_name = swe_calc_ut)]
-pub fn swe_calc_ut(jd_ut: f64, ipl: i32, iflag: Option<i32>) -> JsValue {
-    let planet = match Planet::from_i32(ipl) {
-        Some(p) => p,
-        None => return JsValue::NULL,
-    };
-
-    let flags = iflag.unwrap_or(0);
-    let calc_speed = (flags & constants::SEFLG_SPEED) != 0;
-
-    match calc_ut(jd_ut, planet, calc_speed) {
-        Ok(pos) => {
-            let js_pos: JsPosition = pos.into();
-            serde_wasm_bindgen::to_value(&js_pos).unwrap_or(JsValue::NULL)
-        }
-        Err(_) => JsValue::NULL,
-    }
+#[wasm_bindgen(js_name = swe_calc_ut, unchecked_return_type="Position")]
+pub fn swe_calc_ut(jd_ut: f64, ipl: i32, iflag: Option<i32>) -> Result<JsValue, JsError> {
+    let speed = iflag.unwrap_or(0) & constants::SEFLG_SPEED != 0;
+    js(&JsPosition::from(calc_ut(jd_ut, planet(ipl)?, speed)?))
 }
 
 /// Calculate house cusps (Placidus system)
@@ -124,20 +151,21 @@ pub fn swe_calc_ut(jd_ut: f64, ipl: i32, iflag: Option<i32>) -> JsValue {
 /// * `jd_ut` - Julian Day in Universal Time
 /// * `lat` - Geographic latitude in degrees
 /// * `lon` - Geographic longitude in degrees
-/// * `hsys` - House system (only 'P' for Placidus supported, ignored)
+/// * `hsys` - House system (only 'P' for Placidus supported)
 ///
 /// # Returns
 /// Object with cusps array (12 elements), ascendant, mc, armc, vertex
-#[wasm_bindgen(js_name = swe_houses)]
-pub fn swe_houses(jd_ut: f64, lat: f64, lon: f64, _hsys: Option<String>) -> JsValue {
-    // Note: We only support Placidus, hsys parameter is ignored
-    match calc_houses(jd_ut, lat, lon) {
-        Ok(houses) => {
-            let js_houses: JsHouses = houses.into();
-            serde_wasm_bindgen::to_value(&js_houses).unwrap_or(JsValue::NULL)
-        }
-        Err(_) => JsValue::NULL,
+#[wasm_bindgen(js_name = swe_houses, unchecked_return_type="Houses")]
+pub fn swe_houses(
+    jd_ut: f64,
+    lat: f64,
+    lon: f64,
+    hsys: Option<String>,
+) -> Result<JsValue, JsError> {
+    if hsys.is_some_and(|s| !s.eq_ignore_ascii_case("P")) {
+        return Err(JsError::new("Only Placidus houses are supported"));
     }
+    js(&JsHouses::from(calc_houses(jd_ut, lat, lon)?))
 }
 
 /// Get planet name
@@ -259,25 +287,19 @@ impl SE {
 /// * `iflag` - Calculation flags
 ///
 /// # Returns
-/// Object mapping planet numbers to position objects
-#[wasm_bindgen(js_name = swe_calc_ut_batch)]
-pub fn swe_calc_ut_batch(jd_ut: f64, planets: &[i32], iflag: Option<i32>) -> JsValue {
-    use std::collections::HashMap;
-
-    let flags = iflag.unwrap_or(0);
-    let calc_speed = (flags & constants::SEFLG_SPEED) != 0;
-
-    let mut results: HashMap<i32, JsPosition> = HashMap::new();
-
-    for &ipl in planets {
-        if let Some(planet) = Planet::from_i32(ipl) {
-            if let Ok(pos) = calc_ut(jd_ut, planet, calc_speed) {
-                results.insert(ipl, pos.into());
-            }
-        }
+/// Map from planet numbers to position objects
+#[wasm_bindgen(js_name = swe_calc_ut_batch, unchecked_return_type="Map<number, Position>")]
+pub fn swe_calc_ut_batch(
+    jd_ut: f64,
+    planets: &[i32],
+    iflag: Option<i32>,
+) -> Result<JsValue, JsError> {
+    let speed = iflag.unwrap_or(0) & constants::SEFLG_SPEED != 0;
+    let mut result = std::collections::BTreeMap::new();
+    for &id in planets {
+        result.insert(id, JsPosition::from(calc_ut(jd_ut, planet(id)?, speed)?));
     }
-
-    serde_wasm_bindgen::to_value(&results).unwrap_or(JsValue::NULL)
+    js(&result)
 }
 
 /// Calculate all planets at once
@@ -287,9 +309,9 @@ pub fn swe_calc_ut_batch(jd_ut: f64, planets: &[i32], iflag: Option<i32>) -> JsV
 /// * `iflag` - Calculation flags
 ///
 /// # Returns
-/// Object with all planet positions
-#[wasm_bindgen(js_name = swe_calc_ut_all)]
-pub fn swe_calc_ut_all(jd_ut: f64, iflag: Option<i32>) -> JsValue {
+/// Map with all planet positions
+#[wasm_bindgen(js_name = swe_calc_ut_all, unchecked_return_type="Map<number, Position>")]
+pub fn swe_calc_ut_all(jd_ut: f64, iflag: Option<i32>) -> Result<JsValue, JsError> {
     let all_planets = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11]; // All planets + True Node
     swe_calc_ut_batch(jd_ut, &all_planets, iflag)
 }
@@ -417,30 +439,28 @@ pub struct JsHeliocentricChart {
     pub planets: Vec<JsPlanetPosition>,
 }
 
+fn positions(items: Vec<astrology::PlanetPosition>) -> Vec<JsPlanetPosition> {
+    items
+        .into_iter()
+        .map(|p| JsPlanetPosition {
+            planet_key: p.planet_key.into(),
+            longitude: p.longitude,
+            latitude: p.latitude,
+            distance: p.distance,
+            sign_key: p.sign_key.into(),
+            sign_degree: p.sign_degree,
+            is_retrograde: p.is_retrograde,
+            speed: p.speed,
+        })
+        .collect()
+}
+
 /// Get all planetary positions at a given time
 ///
 /// Returns array of planet positions with sign, degree, and retrograde status
-#[wasm_bindgen(js_name = getAllPlanetaryPositions)]
-pub fn get_all_planetary_positions(jd_ut: f64) -> JsValue {
-    match astrology::get_all_planetary_positions(jd_ut) {
-        Ok(positions) => {
-            let js_positions: Vec<JsPlanetPosition> = positions
-                .iter()
-                .map(|p| JsPlanetPosition {
-                    planet_key: p.planet_key.to_string(),
-                    longitude: p.longitude,
-                    latitude: p.latitude,
-                    distance: p.distance,
-                    sign_key: p.sign_key.to_string(),
-                    sign_degree: p.sign_degree,
-                    is_retrograde: p.is_retrograde,
-                    speed: p.speed,
-                })
-                .collect();
-            serde_wasm_bindgen::to_value(&js_positions).unwrap_or(JsValue::NULL)
-        }
-        Err(_) => JsValue::NULL,
-    }
+#[wasm_bindgen(js_name = getAllPlanetaryPositions, unchecked_return_type="PlanetPosition[]")]
+pub fn get_all_planetary_positions(jd_ut: f64) -> Result<JsValue, JsError> {
+    js(&positions(astrology::get_all_planetary_positions(jd_ut)?))
 }
 
 /// Get complete natal chart
@@ -452,47 +472,29 @@ pub fn get_all_planetary_positions(jd_ut: f64) -> JsValue {
 ///
 /// # Returns
 /// Complete natal chart with planets, houses, angles, and north node
-#[wasm_bindgen(js_name = getNatalChart)]
-pub fn get_natal_chart(jd_ut: f64, lat: f64, lon: f64) -> JsValue {
-    match astrology::get_natal_chart(jd_ut, lat, lon) {
-        Ok(chart) => {
-            let js_chart = JsNatalChart {
-                planets: chart
-                    .planets
-                    .iter()
-                    .map(|p| JsPlanetPosition {
-                        planet_key: p.planet_key.to_string(),
-                        longitude: p.longitude,
-                        latitude: p.latitude,
-                        distance: p.distance,
-                        sign_key: p.sign_key.to_string(),
-                        sign_degree: p.sign_degree,
-                        is_retrograde: p.is_retrograde,
-                        speed: p.speed,
-                    })
-                    .collect(),
-                houses: chart
-                    .houses
-                    .iter()
-                    .map(|h| JsHouseCusp {
-                        house_number: h.house_number,
-                        cusp_longitude: h.cusp_longitude,
-                        sign_key: h.sign_key.to_string(),
-                        sign_degree: h.sign_degree,
-                    })
-                    .collect(),
-                ascendant: chart.ascendant,
-                midheaven: chart.midheaven,
-                north_node: JsNorthNode {
-                    longitude: chart.north_node_longitude,
-                    sign_key: chart.north_node_sign.to_string(),
-                    sign_degree: chart.north_node_degree,
-                },
-            };
-            serde_wasm_bindgen::to_value(&js_chart).unwrap_or(JsValue::NULL)
-        }
-        Err(_) => JsValue::NULL,
-    }
+#[wasm_bindgen(js_name = getNatalChart, unchecked_return_type="NatalChart")]
+pub fn get_natal_chart(jd_ut: f64, lat: f64, lon: f64) -> Result<JsValue, JsError> {
+    let chart = astrology::get_natal_chart(jd_ut, lat, lon)?;
+    js(&JsNatalChart {
+        planets: positions(chart.planets),
+        houses: chart
+            .houses
+            .iter()
+            .map(|h| JsHouseCusp {
+                house_number: h.house_number,
+                cusp_longitude: h.cusp_longitude,
+                sign_key: h.sign_key.into(),
+                sign_degree: h.sign_degree,
+            })
+            .collect(),
+        ascendant: chart.ascendant,
+        midheaven: chart.midheaven,
+        north_node: JsNorthNode {
+            longitude: chart.north_node_longitude,
+            sign_key: chart.north_node_sign.into(),
+            sign_degree: chart.north_node_degree,
+        },
+    })
 }
 
 /// Get heliocentric planetary positions at a given time
@@ -506,26 +508,11 @@ pub fn get_natal_chart(jd_ut: f64, lat: f64, lon: f64) -> JsValue {
 ///
 /// # Returns
 /// Array of planet positions with sign, degree, speed, and isRetrograde (always false)
-#[wasm_bindgen(js_name = getHeliocentricPositions)]
-pub fn get_heliocentric_positions(jd_ut: f64) -> JsValue {
-    match astrology::get_all_heliocentric_positions(jd_ut) {
-        Ok(positions) => {
-            let js_positions: Vec<JsPlanetPosition> = positions.iter().map(|p| {
-                JsPlanetPosition {
-                    planet_key: p.planet_key.to_string(),
-                    longitude: p.longitude,
-                    latitude: p.latitude,
-                    distance: p.distance,
-                    sign_key: p.sign_key.to_string(),
-                    sign_degree: p.sign_degree,
-                    is_retrograde: false,
-                    speed: p.speed,
-                }
-            }).collect();
-            serde_wasm_bindgen::to_value(&js_positions).unwrap_or(JsValue::NULL)
-        }
-        Err(_) => JsValue::NULL,
-    }
+#[wasm_bindgen(js_name = getHeliocentricPositions, unchecked_return_type="PlanetPosition[]")]
+pub fn get_heliocentric_positions(jd_ut: f64) -> Result<JsValue, JsError> {
+    js(&positions(astrology::get_all_heliocentric_positions(
+        jd_ut,
+    )?))
 }
 
 /// Get heliocentric chart
@@ -538,26 +525,11 @@ pub fn get_heliocentric_positions(jd_ut: f64) -> JsValue {
 ///
 /// # Returns
 /// Heliocentric chart with planets array
-#[wasm_bindgen(js_name = getHeliocentricChart)]
-pub fn get_heliocentric_chart(jd_ut: f64) -> JsValue {
-    match astrology::get_heliocentric_chart(jd_ut) {
-        Ok(chart) => {
-            let js_chart = JsHeliocentricChart {
-                planets: chart.planets.iter().map(|p| JsPlanetPosition {
-                    planet_key: p.planet_key.to_string(),
-                    longitude: p.longitude,
-                    latitude: p.latitude,
-                    distance: p.distance,
-                    sign_key: p.sign_key.to_string(),
-                    sign_degree: p.sign_degree,
-                    is_retrograde: false,
-                    speed: p.speed,
-                }).collect(),
-            };
-            serde_wasm_bindgen::to_value(&js_chart).unwrap_or(JsValue::NULL)
-        }
-        Err(_) => JsValue::NULL,
-    }
+#[wasm_bindgen(js_name = getHeliocentricChart, unchecked_return_type="{ planets: PlanetPosition[] }")]
+pub fn get_heliocentric_chart(jd_ut: f64) -> Result<JsValue, JsError> {
+    js(&JsHeliocentricChart {
+        planets: positions(astrology::get_all_heliocentric_positions(jd_ut)?),
+    })
 }
 
 /// Calculate moon phase
@@ -568,11 +540,8 @@ pub fn get_heliocentric_chart(jd_ut: f64) -> JsValue {
 /// # Returns
 /// Moon phase key: "new_moon", "waxing_crescent", etc.
 #[wasm_bindgen(js_name = getMoonPhase)]
-pub fn get_moon_phase(jd_ut: f64) -> String {
-    match astrology::calculate_moon_phase(jd_ut) {
-        Ok(phase) => phase.as_str().to_string(),
-        Err(_) => "unknown".to_string(),
-    }
+pub fn get_moon_phase(jd_ut: f64) -> Result<String, JsError> {
+    Ok(astrology::calculate_moon_phase(jd_ut)?.as_str().into())
 }
 
 /// Get eclipse type at a given moment
@@ -583,11 +552,10 @@ pub fn get_moon_phase(jd_ut: f64) -> String {
 /// # Returns
 /// "solar_eclipse", "lunar_eclipse", or "none"
 #[wasm_bindgen(js_name = getEclipseType)]
-pub fn get_eclipse_type(jd_ut: f64) -> String {
-    match astrology::get_eclipse_type(jd_ut) {
-        Ok(Some(kind)) => kind.as_str().to_string(),
-        _ => "none".to_string(),
-    }
+pub fn get_eclipse_type(jd_ut: f64) -> Result<String, JsError> {
+    Ok(astrology::get_eclipse_type(jd_ut)?
+        .map_or("none", |e| e.as_str())
+        .into())
 }
 
 /// Check if a given moment is near a solar or lunar eclipse
@@ -598,8 +566,8 @@ pub fn get_eclipse_type(jd_ut: f64) -> String {
 /// # Returns
 /// true if eclipse conditions are met
 #[wasm_bindgen(js_name = isEclipse)]
-pub fn is_eclipse(jd_ut: f64) -> bool {
-    astrology::is_eclipse(jd_ut).unwrap_or(false)
+pub fn is_eclipse(jd_ut: f64) -> Result<bool, JsError> {
+    Ok(astrology::is_eclipse(jd_ut)?)
 }
 
 /// Get zodiac sign from longitude
@@ -610,8 +578,11 @@ pub fn is_eclipse(jd_ut: f64) -> bool {
 /// # Returns
 /// Sign key: "aries", "taurus", etc.
 #[wasm_bindgen(js_name = getSignFromLongitude)]
-pub fn get_sign_from_longitude(longitude: f64) -> String {
-    astrology::get_sign_from_longitude(longitude).to_string()
+pub fn get_sign_from_longitude(longitude: f64) -> Result<String, JsError> {
+    if !longitude.is_finite() {
+        return Err(JsError::new("Invalid longitude"));
+    }
+    Ok(astrology::get_sign_from_longitude(longitude).to_string())
 }
 
 /// Check if Moon is void-of-course
@@ -622,11 +593,20 @@ pub fn get_sign_from_longitude(longitude: f64) -> String {
 /// # Returns
 /// true if Moon is void-of-course
 #[wasm_bindgen(js_name = isVoidOfCourseMoon)]
-pub fn is_void_of_course_moon(jd_ut: f64) -> bool {
-    astrology::is_void_of_course_moon(jd_ut).unwrap_or(false)
+pub fn is_void_of_course_moon(jd_ut: f64) -> Result<bool, JsError> {
+    Ok(astrology::is_void_of_course_moon(jd_ut)?)
 }
 
-/// Get planetary hour ruler
+fn checked_jd(year: i32, month: i32, day: i32, hour: f64) -> Result<f64, JsError> {
+    let jd = julian::julday_greg(year, month, day, hour);
+    let (y, m, d, _) = julian::revjul(jd, 1);
+    if !(0.0..24.).contains(&hour) || (year, month, day) != (y, m, d) {
+        return Err(JsError::new("Invalid date or time"));
+    }
+    Ok(jd)
+}
+
+/// Legacy equal clock hours. Use planetaryHourAt for sunrise-based hours.
 ///
 /// # Arguments
 /// * `year` - Year
@@ -637,311 +617,155 @@ pub fn is_void_of_course_moon(jd_ut: f64) -> bool {
 /// # Returns
 /// Planet key ruling that hour: "sun", "moon", "mars", etc.
 #[wasm_bindgen(js_name = getPlanetaryHourRuler)]
-pub fn get_planetary_hour_ruler(year: i32, month: i32, day: i32, hour: u32) -> String {
-    astrology::get_planetary_hour_ruler(year, month, day, hour).to_string()
+pub fn get_planetary_hour_ruler(
+    year: i32,
+    month: i32,
+    day: i32,
+    hour: u32,
+) -> Result<String, JsError> {
+    checked_jd(year, month, day, hour as f64)?;
+    Ok(astrology::get_planetary_hour_ruler(year, month, day, hour).to_string())
 }
 
-/// Compute aspects between transit and natal positions
-///
-/// # Arguments
-/// * `jd_transit` - Julian Day for transit positions
-/// * `natal_positions` - JSON array of natal positions (from getNatalChart().planets)
-///
-/// # Returns
-/// Array of aspects found between transit and natal charts
-#[wasm_bindgen(js_name = computeTransitAspects)]
-pub fn compute_transit_aspects(jd_transit: f64, natal_positions: JsValue) -> JsValue {
-    // Get current transit positions
-    let transit_positions = match astrology::get_all_planetary_positions(jd_transit) {
-        Ok(p) => p,
-        Err(_) => return JsValue::NULL,
-    };
-
-    // Parse natal positions from JS
-    let natal: Vec<JsPlanetPosition> = match serde_wasm_bindgen::from_value(natal_positions) {
-        Ok(n) => n,
-        Err(_) => return JsValue::NULL,
-    };
-
-    // Convert to internal format
-    let natal_internal: Vec<astrology::PlanetPosition> = natal
+fn orbs(value: JsValue) -> Result<astrology::OrbConfig, JsError> {
+    if value.is_null() || value.is_undefined() {
+        return Ok(astrology::OrbConfig::default());
+    }
+    let cfg: JsOrbConfig = serde_wasm_bindgen::from_value(value)?;
+    let result: astrology::OrbConfig = cfg.into();
+    if astrology::AspectType::all()
         .iter()
-        .map(|p| astrology::PlanetPosition {
-            planet_key: match p.planet_key.as_str() {
-                "sun" => "sun",
-                "moon" => "moon",
-                "mercury" => "mercury",
-                "venus" => "venus",
-                "mars" => "mars",
-                "jupiter" => "jupiter",
-                "saturn" => "saturn",
-                "uranus" => "uranus",
-                "neptune" => "neptune",
-                "pluto" => "pluto",
-                _ => "sun",
-            },
-            longitude: p.longitude,
-            latitude: p.latitude,
-            distance: p.distance,
-            sign_key: match p.sign_key.as_str() {
-                "aries" => "aries",
-                "taurus" => "taurus",
-                "gemini" => "gemini",
-                "cancer" => "cancer",
-                "leo" => "leo",
-                "virgo" => "virgo",
-                "libra" => "libra",
-                "scorpio" => "scorpio",
-                "sagittarius" => "sagittarius",
-                "capricorn" => "capricorn",
-                "aquarius" => "aquarius",
-                "pisces" => "pisces",
-                _ => "aries",
-            },
-            sign_degree: p.sign_degree,
-            is_retrograde: p.is_retrograde,
-            speed: p.speed,
-        })
-        .collect();
+        .any(|a| !(0.0..=180.).contains(&result.get_orb(*a)))
+    {
+        return Err(JsError::new("Invalid aspect orb"));
+    }
+    Ok(result)
+}
 
-    // Compute aspects
-    let aspects = astrology::compute_aspects(&transit_positions, &natal_internal);
-
-    // Convert to JS format
-    let js_aspects: Vec<JsAspect> = aspects
+fn aspects(
+    first: &[astrology::PlanetPosition],
+    second: &[astrology::PlanetPosition],
+    config: JsValue,
+) -> Result<JsValue, JsError> {
+    let items = astrology::compute_aspects_with_orbs(first, second, &orbs(config)?);
+    let output: Vec<_> = items
         .iter()
         .map(|a| JsAspect {
-            planet1_key: a.planet1_key.to_string(),
-            planet2_key: a.planet2_key.to_string(),
-            aspect_key: a.aspect_type.as_str().to_string(),
+            planet1_key: a.planet1_key.into(),
+            planet2_key: a.planet2_key.into(),
+            aspect_key: a.aspect_type.as_str().into(),
             orb: a.orb,
             is_applying: a.is_applying,
         })
         .collect();
-
-    serde_wasm_bindgen::to_value(&js_aspects).unwrap_or(JsValue::NULL)
+    js(&output)
 }
 
-/// Compute aspects within a single chart (mundane aspects)
-///
-/// # Arguments
-/// * `jd_ut` - Julian Day in Universal Time
-///
-/// # Returns
-/// Array of aspects between planets at that moment
-#[wasm_bindgen(js_name = computeMundaneAspects)]
-pub fn compute_mundane_aspects(jd_ut: f64) -> JsValue {
-    let positions = match astrology::get_all_planetary_positions(jd_ut) {
-        Ok(p) => p,
-        Err(_) => return JsValue::NULL,
-    };
-
-    let aspects = astrology::compute_aspects(&positions, &positions);
-
-    let js_aspects: Vec<JsAspect> = aspects
-        .iter()
-        .map(|a| JsAspect {
-            planet1_key: a.planet1_key.to_string(),
-            planet2_key: a.planet2_key.to_string(),
-            aspect_key: a.aspect_type.as_str().to_string(),
-            orb: a.orb,
-            is_applying: a.is_applying,
-        })
-        .collect();
-
-    serde_wasm_bindgen::to_value(&js_aspects).unwrap_or(JsValue::NULL)
+#[wasm_bindgen(js_name = computeTransitAspects, unchecked_return_type="Aspect[]")]
+pub fn compute_transit_aspects(
+    jd_transit: f64,
+    #[wasm_bindgen(unchecked_param_type = "PlanetPosition[]")] natal_positions: JsValue,
+) -> Result<JsValue, JsError> {
+    compute_transit_aspects_with_orbs(jd_transit, natal_positions, JsValue::UNDEFINED)
 }
 
-/// Compute aspects between transit and natal positions with configurable orbs
-///
-/// # Arguments
-/// * `jd_transit` - Julian Day for transit positions
-/// * `natal_positions` - JSON array of natal positions (from getNatalChart().planets)
-/// * `orb_config` - Object with orb settings: { conjunction, opposition, square, trine, sextile, quincunx, semiSextile, semiSquare, sesquiquadrate, quintile }
-///
-/// # Returns
-/// Array of aspects found between transit and natal charts
-///
-/// # Example orb_config
-/// ```javascript
-/// {
-///   conjunction: 8,
-///   opposition: 8,
-///   square: 8,
-///   trine: 8,
-///   sextile: 6,
-///   quincunx: 5,
-///   semiSextile: 4,
-///   semiSquare: 4,
-///   sesquiquadrate: 4,
-///   quintile: 4
-/// }
-/// ```
-#[wasm_bindgen(js_name = computeTransitAspectsWithOrbs)]
+#[wasm_bindgen(js_name = computeTransitAspectsWithOrbs, unchecked_return_type="Aspect[]")]
 pub fn compute_transit_aspects_with_orbs(
     jd_transit: f64,
-    natal_positions: JsValue,
-    orb_config: JsValue,
-) -> JsValue {
-    // Get current transit positions
-    let transit_positions = match astrology::get_all_planetary_positions(jd_transit) {
-        Ok(p) => p,
-        Err(_) => return JsValue::NULL,
-    };
-
-    // Parse natal positions from JS
-    let natal: Vec<JsPlanetPosition> = match serde_wasm_bindgen::from_value(natal_positions) {
-        Ok(n) => n,
-        Err(_) => return JsValue::NULL,
-    };
-
-    // Parse orb config from JS
-    let js_orbs: JsOrbConfig = match serde_wasm_bindgen::from_value(orb_config) {
-        Ok(o) => o,
-        Err(_) => JsOrbConfig::default(),
-    };
-    let orbs: astrology::OrbConfig = js_orbs.into();
-
-    // Convert to internal format
-    let natal_internal: Vec<astrology::PlanetPosition> = natal
-        .iter()
-        .map(|p| astrology::PlanetPosition {
-            planet_key: match p.planet_key.as_str() {
-                "sun" => "sun",
-                "moon" => "moon",
-                "mercury" => "mercury",
-                "venus" => "venus",
-                "mars" => "mars",
-                "jupiter" => "jupiter",
-                "saturn" => "saturn",
-                "uranus" => "uranus",
-                "neptune" => "neptune",
-                "pluto" => "pluto",
-                _ => "sun",
-            },
+    #[wasm_bindgen(unchecked_param_type = "PlanetPosition[]")] natal_positions: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "OrbConfig")] orb_config: JsValue,
+) -> Result<JsValue, JsError> {
+    let transit = astrology::get_all_planetary_positions(jd_transit)?;
+    let input: Vec<JsPlanetPosition> = serde_wasm_bindgen::from_value(natal_positions)?;
+    let mut natal = Vec::with_capacity(input.len());
+    for p in input {
+        let key = astrology::PLANET_KEYS
+            .iter()
+            .copied()
+            .find(|&k| k == p.planet_key)
+            .ok_or_else(|| JsError::new("Unknown natal planet key"))?;
+        if !p.longitude.is_finite() {
+            return Err(JsError::new("Invalid natal longitude"));
+        }
+        natal.push(astrology::PlanetPosition {
+            planet_key: key,
             longitude: p.longitude,
             latitude: p.latitude,
             distance: p.distance,
-            sign_key: match p.sign_key.as_str() {
-                "aries" => "aries",
-                "taurus" => "taurus",
-                "gemini" => "gemini",
-                "cancer" => "cancer",
-                "leo" => "leo",
-                "virgo" => "virgo",
-                "libra" => "libra",
-                "scorpio" => "scorpio",
-                "sagittarius" => "sagittarius",
-                "capricorn" => "capricorn",
-                "aquarius" => "aquarius",
-                "pisces" => "pisces",
-                _ => "aries",
-            },
-            sign_degree: p.sign_degree,
+            sign_key: astrology::get_sign_from_longitude(p.longitude),
+            sign_degree: astrology::get_sign_degree(p.longitude),
             is_retrograde: p.is_retrograde,
             speed: p.speed,
-        })
-        .collect();
-
-    // Compute aspects with custom orbs
-    let aspects = astrology::compute_aspects_with_orbs(&transit_positions, &natal_internal, &orbs);
-
-    // Convert to JS format
-    let js_aspects: Vec<JsAspect> = aspects
-        .iter()
-        .map(|a| JsAspect {
-            planet1_key: a.planet1_key.to_string(),
-            planet2_key: a.planet2_key.to_string(),
-            aspect_key: a.aspect_type.as_str().to_string(),
-            orb: a.orb,
-            is_applying: a.is_applying,
-        })
-        .collect();
-
-    serde_wasm_bindgen::to_value(&js_aspects).unwrap_or(JsValue::NULL)
+        });
+    }
+    aspects(&transit, &natal, orb_config)
 }
 
-/// Compute aspects within a single chart (mundane aspects) with configurable orbs
-///
-/// # Arguments
-/// * `jd_ut` - Julian Day in Universal Time
-/// * `orb_config` - Object with orb settings
-///
-/// # Returns
-/// Array of aspects between planets at that moment
-#[wasm_bindgen(js_name = computeMundaneAspectsWithOrbs)]
-pub fn compute_mundane_aspects_with_orbs(jd_ut: f64, orb_config: JsValue) -> JsValue {
-    let positions = match astrology::get_all_planetary_positions(jd_ut) {
-        Ok(p) => p,
-        Err(_) => return JsValue::NULL,
-    };
-
-    // Parse orb config from JS
-    let js_orbs: JsOrbConfig = match serde_wasm_bindgen::from_value(orb_config) {
-        Ok(o) => o,
-        Err(_) => JsOrbConfig::default(),
-    };
-    let orbs: astrology::OrbConfig = js_orbs.into();
-
-    let aspects = astrology::compute_aspects_with_orbs(&positions, &positions, &orbs);
-
-    let js_aspects: Vec<JsAspect> = aspects
-        .iter()
-        .map(|a| JsAspect {
-            planet1_key: a.planet1_key.to_string(),
-            planet2_key: a.planet2_key.to_string(),
-            aspect_key: a.aspect_type.as_str().to_string(),
-            orb: a.orb,
-            is_applying: a.is_applying,
-        })
-        .collect();
-
-    serde_wasm_bindgen::to_value(&js_aspects).unwrap_or(JsValue::NULL)
+#[wasm_bindgen(js_name = computeMundaneAspects, unchecked_return_type="Aspect[]")]
+pub fn compute_mundane_aspects(jd_ut: f64) -> Result<JsValue, JsError> {
+    compute_mundane_aspects_with_orbs(jd_ut, JsValue::UNDEFINED)
 }
 
-/// Compute natal chart aspects with configurable orbs
-///
-/// # Arguments
-/// * `jd_ut` - Julian Day in Universal Time
-/// * `lat` - Geographic latitude
-/// * `lon` - Geographic longitude
-/// * `orb_config` - Object with orb settings
-///
-/// # Returns
-/// Array of aspects between natal planets
-#[wasm_bindgen(js_name = computeNatalAspectsWithOrbs)]
+#[wasm_bindgen(js_name = computeMundaneAspectsWithOrbs, unchecked_return_type="Aspect[]")]
+pub fn compute_mundane_aspects_with_orbs(
+    jd_ut: f64,
+    #[wasm_bindgen(unchecked_param_type = "OrbConfig")] orb_config: JsValue,
+) -> Result<JsValue, JsError> {
+    let items = astrology::get_all_planetary_positions(jd_ut)?;
+    aspects(&items, &items, orb_config)
+}
+
+#[wasm_bindgen(js_name = computeNatalAspectsWithOrbs, unchecked_return_type="Aspect[]")]
 pub fn compute_natal_aspects_with_orbs(
     jd_ut: f64,
     lat: f64,
     lon: f64,
-    orb_config: JsValue,
-) -> JsValue {
-    let chart = match astrology::get_natal_chart(jd_ut, lat, lon) {
-        Ok(c) => c,
-        Err(_) => return JsValue::NULL,
-    };
+    #[wasm_bindgen(unchecked_param_type = "OrbConfig")] orb_config: JsValue,
+) -> Result<JsValue, JsError> {
+    let items = astrology::get_natal_chart(jd_ut, lat, lon)?.planets;
+    aspects(&items, &items, orb_config)
+}
 
-    // Parse orb config from JS
-    let js_orbs: JsOrbConfig = match serde_wasm_bindgen::from_value(orb_config) {
-        Ok(o) => o,
-        Err(_) => JsOrbConfig::default(),
-    };
-    let orbs: astrology::OrbConfig = js_orbs.into();
+#[wasm_bindgen(js_name = nextMoonPhase)]
+pub fn next_moon_phase(jd: f64, angle: f64) -> Result<f64, JsError> {
+    Ok(crate::events::next_moon_phase(jd, angle)?)
+}
 
-    let aspects = astrology::compute_aspects_with_orbs(&chart.planets, &chart.planets, &orbs);
+#[wasm_bindgen(js_name = nextIngress)]
+pub fn next_ingress(jd: f64, id: i32, days: f64) -> Result<Option<f64>, JsError> {
+    Ok(crate::events::next_ingress(jd, planet(id)?, days)?)
+}
 
-    let js_aspects: Vec<JsAspect> = aspects
-        .iter()
-        .map(|a| JsAspect {
-            planet1_key: a.planet1_key.to_string(),
-            planet2_key: a.planet2_key.to_string(),
-            aspect_key: a.aspect_type.as_str().to_string(),
-            orb: a.orb,
-            is_applying: a.is_applying,
-        })
-        .collect();
+#[wasm_bindgen(js_name = nextStation)]
+pub fn next_station(jd: f64, id: i32, days: f64) -> Result<Option<f64>, JsError> {
+    Ok(crate::events::next_station(jd, planet(id)?, days)?)
+}
 
-    serde_wasm_bindgen::to_value(&js_aspects).unwrap_or(JsValue::NULL)
+#[wasm_bindgen(js_name = nextAspect)]
+pub fn next_aspect(
+    jd: f64,
+    first: i32,
+    second: i32,
+    angle: f64,
+    days: f64,
+) -> Result<Option<f64>, JsError> {
+    Ok(crate::events::next_aspect(
+        jd,
+        planet(first)?,
+        planet(second)?,
+        angle,
+        days,
+    )?)
+}
+
+#[wasm_bindgen(js_name = planetaryHourAt)]
+pub fn planetary_hour_at(jd: f64, lat: f64, lon: f64) -> Result<String, JsError> {
+    Ok(crate::events::planetary_hour_at(jd, lat, lon)?.into())
+}
+
+#[wasm_bindgen(js_name = eclipsePeakOnDate)]
+pub fn eclipse_peak_on_date(jd: f64) -> Result<Option<f64>, JsError> {
+    Ok(astrology::eclipse_on_date(jd)?.map(|(peak, _)| peak))
 }
 
 /// Basic chart result for JavaScript
@@ -956,30 +780,27 @@ pub struct JsBasicChart {
 /// Calculate basic chart (sun, moon, rising signs)
 ///
 /// Quick calculation for sun sign, moon sign, and rising sign
-#[wasm_bindgen(js_name = calculateChart)]
-pub fn calculate_chart(year: i32, month: i32, day: i32, hour: f64, lat: f64, lon: f64) -> JsValue {
-    let jd = julian::julday(year, month, day, hour, 1);
+#[wasm_bindgen(js_name = calculateChart, unchecked_return_type="{ sunSign: string; moonSign: string; risingSign: string }")]
+pub fn calculate_chart(
+    year: i32,
+    month: i32,
+    day: i32,
+    hour: f64,
+    lat: f64,
+    lon: f64,
+) -> Result<JsValue, JsError> {
+    let jd = checked_jd(year, month, day, hour)?;
 
-    let sun = match calc_ut(jd, Planet::Sun, false) {
-        Ok(p) => p,
-        Err(_) => return JsValue::NULL,
-    };
-    let moon = match calc_ut(jd, Planet::Moon, false) {
-        Ok(p) => p,
-        Err(_) => return JsValue::NULL,
-    };
-    let houses = match calc_houses(jd, lat, lon) {
-        Ok(h) => h,
-        Err(_) => return JsValue::NULL,
-    };
-
+    let sun = calc_ut(jd, Planet::Sun, false)?;
+    let moon = calc_ut(jd, Planet::Moon, false)?;
+    let houses = calc_houses(jd, lat, lon)?;
     let result = JsBasicChart {
         sun_sign: astrology::get_sign_from_longitude(sun.longitude).to_string(),
         moon_sign: astrology::get_sign_from_longitude(moon.longitude).to_string(),
         rising_sign: astrology::get_sign_from_longitude(houses.ascendant).to_string(),
     };
 
-    serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::NULL)
+    js(&result)
 }
 
 /// Get planet's house placement
@@ -991,9 +812,9 @@ pub fn calculate_chart(year: i32, month: i32, day: i32, hour: f64, lat: f64, lon
 /// # Returns
 /// House number (1-12)
 #[wasm_bindgen(js_name = getPlanetInHouse)]
-pub fn get_planet_in_house(planet_longitude: f64, house_cusps: &[f64]) -> u8 {
+pub fn get_planet_in_house(planet_longitude: f64, house_cusps: &[f64]) -> Result<u8, JsError> {
     if house_cusps.len() != 12 {
-        return 1;
+        return Err(JsError::new("Expected 12 house cusps"));
     }
 
     let cusps: Vec<astrology::HouseCusp> = house_cusps
@@ -1007,7 +828,10 @@ pub fn get_planet_in_house(planet_longitude: f64, house_cusps: &[f64]) -> u8 {
         })
         .collect();
 
-    astrology::get_planet_in_house(planet_longitude, &cusps)
+    match astrology::get_planet_in_house(planet_longitude, &cusps) {
+        0 => Err(JsError::new("Invalid house cusps or longitude")),
+        n => Ok(n),
+    }
 }
 
 #[cfg(test)]
