@@ -1,154 +1,72 @@
 # tailored-ephemeris
 
-Minimal astronomical ephemeris calculations for horoscope generation. Pure Rust, compiles to WASM, no external data files required.
+Offline Rust and WebAssembly calculations for natal charts, transits and astronomical events. Positions use Universal Time Julian days, tropical ecliptic longitude and latitude in degrees, and distances in AU. Speeds are per day. Geographic longitude is positive east.
 
-## Features
+## Accuracy and coverage
 
-- **Self-contained**: All calculations use analytical methods (Moshier/VSOP87-derived), no ephemeris files needed
-- **WASM-ready**: First-class WebAssembly support via `wasm-bindgen`
-- **Accurate**: <1 arcminute accuracy for planets, tested across 1925-2075
-- **Minimal**: ~100KB WASM bundle (gzipped ~40KB)
+- **1900–2100** — Planetary positions use compressed fits to [NASA JPL DE440s](https://ssd.jpl.nasa.gov/planets/eph_export.html). Other years use a lower-accuracy Kepler model. The Moon uses a periodic series. Geocentric calculations include nutation, with light time and annual aberration for planets.
+- **1901–2100** — Offline [solar](https://eclipse.gsfc.nasa.gov/SEcat5/SE2001-2100.html) and [lunar](https://eclipse.gsfc.nasa.gov/LEcat5/LE2001-2100.html) eclipse catalogs from Fred Espenak, NASA/GSFC. All global events are included, even penumbral eclipses. Local visibility and contact times are outside scope.
+- **2027–2031 comparison** — Against Swiss Ephemeris 2.10.03 (Moshier) at every UT midnight, the largest longitude difference was 8.66 arcseconds or less across the Sun, Moon and eight planets. Sign and direction agreed in all 18,260 comparisons. These are sample results. See [measurements and limitations](https://github.com/recallfx/tailored-ephemeris/blob/main/ACCURACY.md).
 
-## Supported Calculations
-
-| Category | Details |
-|----------|---------|
-| **Planets** | Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune, Pluto |
-| **Points** | True North Node |
-| **Houses** | Placidus system |
-| **Astrology** | Zodiac signs, moon phases, eclipses, aspects, planetary hours, void-of-course Moon |
-
-## Installation
-
-### Rust
-
-```toml
-[dependencies]
-tailored-ephemeris = "0.1"
-```
-
-### WASM/JavaScript
-
-```bash
-wasm-pack build --target web --features wasm
-```
-
-```javascript
-import init, { swe_julday, swe_calc_ut, swe_houses } from './tailored_ephemeris.js';
-
-await init();
-
-const jd = swe_julday(2024, 6, 21, 12.0, 1);
-const sun = swe_calc_ut(jd, 0, 256); // SE_SUN with SEFLG_SPEED
-console.log(sun.longitude, sun.speedLong);
-```
-
-## API
-
-### Low-level (Swiss Ephemeris compatible)
+## Rust
 
 ```rust
-use tailored_ephemeris::{julian_day, calc_ut, calc_houses, Planet};
+use tailored_ephemeris::{astrology, calc_ut, events, julday_greg, Planet};
 
-// Julian Day
-let jd = julian_day(2024, 6, 21, 12.0);
-
-// Planet position
-let sun = calc_ut(jd, Planet::Sun, true)?; // true = include speed
-println!("Sun: {}° (speed: {}°/day)", sun.longitude, sun.speed_longitude);
-
-// House cusps (Placidus)
-let houses = calc_houses(jd, 47.38, 8.54)?; // latitude, longitude
-println!("Ascendant: {}°", houses.ascendant);
-```
-
-### High-level Astrology
-
-```rust
-use tailored_ephemeris::astrology::*;
-
-// Get complete natal chart
-let chart = get_natal_chart(jd, 47.38, 8.54)?;
-
-// Moon phase
-let phase = calculate_moon_phase(jd)?;
-
-// Eclipse detection
-let eclipse = get_eclipse_type(jd)?; // Some(Solar) / Some(Lunar) / None
-
-// Planetary positions with zodiac signs
-let positions = get_all_planetary_positions(jd)?;
-for p in positions {
-    println!("{}: {}° {} (retrograde: {})",
-        p.planet_key, p.sign_degree, p.sign_key, p.is_retrograde);
+fn example() -> tailored_ephemeris::Result<()> {
+    let jd = julday_greg(2027, 1, 1, 0.0);
+    let mercury = calc_ut(jd, Planet::Mercury, true)?;
+    let chart = astrology::get_natal_chart(jd, 54.69, 25.28)?;
+    let aspects = astrology::compute_aspects(&chart.planets, &chart.planets);
+    let full_moon = events::next_moon_phase(jd, 180.0)?;
+    let eclipse = astrology::eclipse_on_date(full_moon)?;
+    Ok(())
 }
-
-// Aspects between charts
-let aspects = compute_aspects(&natal_positions, &transit_positions);
-
-// Void-of-course Moon
-let voc = is_void_of_course_moon(jd)?;
-
-// Planetary hour ruler
-let ruler = get_planetary_hour_ruler(2024, 6, 21, 14);
 ```
 
-### WASM API
+Pass the same slice twice for unique same-chart aspects. For transits pass the moving positions first and fixed natal positions second. Individual Rust house placements return 0 for invalid cusp data. Placidus calculations return an error for polar latitudes or failed convergence.
 
-When compiled with `--features wasm`:
+## JavaScript and TypeScript
 
-```typescript
-// Low-level
-swe_julday(year, month, day, hour, gregflag): number
-swe_calc_ut(jd, planet, flags): { longitude, latitude, distance, speedLong, speedLat, speedDist }
-swe_houses(jd, lat, lon, hsys): { cusps: number[], ascmc: number[] }
+Build with `npm run build` using Rust, the wasm32-unknown-unknown target and wasm-pack. The package includes TypeScript declarations. The WASM binary is about 1.21 MB before compression and 0.67 MB gzipped. No network connection is needed once loaded.
 
-// High-level
-getAllPlanetaryPositions(jd): PlanetPosition[]
-getNatalChart(jd, lat, lon): NatalChart
-getMoonPhase(jd): string
-getEclipseType(jd): string
-isEclipse(jd): boolean
-computeTransitAspects(jd, natalPositions): Aspect[]
-computeMundaneAspects(jd): Aspect[]
-isVoidOfCourseMoon(jd): boolean
-getPlanetaryHourRuler(year, month, day, hour): string
+```js
+import init, {
+  swe_julday, swe_calc_ut, swe_houses, getNatalChart, nextMoonPhase,
+  nextStation, nextIngress, nextAspect, eclipsePeakOnDate, getEclipseType,
+  planetaryHourAt
+} from './pkg/tailored_ephemeris.js'
+
+await init()
+const jd = swe_julday(2027, 1, 1, 0)
+const sun = swe_calc_ut(jd, 0, 256)
+console.log(sun.longitude, sun.longitudeSpeed, sun.latitudeSpeed, sun.distanceSpeed)
+const { cusps, ascendant, mc } = swe_houses(jd, 54.69, 25.28, 'P')
+const chart = getNatalChart(jd, 54.69, 25.28)
+const fullMoon = nextMoonPhase(jd, 180)
+const mercuryStation = nextStation(jd, 2, 90)
+const moonIngress = nextIngress(jd, 1, 4)
+const square = nextAspect(jd, 1, 2, 90, 30)
+const hour = planetaryHourAt(jd, 54.69, 25.28)
+const peak = eclipsePeakOnDate(swe_julday(2027, 2, 20, 0))
+if (peak !== undefined) console.log(peak, getEclipseType(peak))
 ```
 
-## Accuracy
+### Event semantics
 
-### Planetary Positions
+- `nextMoonPhase` accepts directed elongation in degrees. Use 0, 90, 180 and 270 for the four principal phases. `getMoonPhase` gives the nearest of eight phase labels.
+- `nextStation`, `nextIngress` and `nextAspect` return UT Julian days after the start or `undefined` when no crossing is found. The final parameter is a search window of 0–3660 days. Station searches support Mercury through Pluto. Aspect angles are unsigned, from 0 to 180 degrees.
+- `eclipsePeakOnDate` looks up the whole UT date. For compatibility with six-hour sampling, `getEclipseType` and `isEclipse` flag only samples within six hours of greatest eclipse on that UT date. The window is a calendar convention.
+- `isVoidOfCourseMoon` checks for exact conjunctions, sextiles, squares, trines or oppositions before the Moon's next sign change, using the Sun and Mercury through Pluto.
+- `planetaryHourAt` divides sunrise to sunset and sunset to sunrise into twelve intervals each. It uses local mean solar dates and a standard sea-level horizon. It throws if a complete cycle is unavailable. The older `getPlanetaryHourRuler` uses equal clock hours starting at midnight.
 
-Tested against Swiss Ephemeris across 150 years (1925-2075):
+### Migration notes
 
-| Body | Max Error |
-|------|-----------|
-| Sun | <1 arcmin |
-| Moon | <2 arcmin |
-| Mercury-Mars | <1 arcmin |
-| Jupiter-Neptune | <5 arcmin |
-| Pluto | <16 arcmin |
-
-### House Cusps (Placidus)
-
-Validated against Swiss Ephemeris (pyswisseph v2.10.03) across 4 geographic locations (London, New York, Sydney, Tokyo) spanning 1975-2000:
-
-| Component | Max Error |
-|-----------|-----------|
-| Ascendant | <0.01° |
-| MC | <0.01° |
-| Vertex | <0.01° |
-| All 12 cusps | <0.01° |
-
-Sufficient for all astrological applications.
+- WASM calculation failures now throw JavaScript errors. Handle invalid planets, unknown natal keys, invalid house data, unsupported house systems and eclipse dates outside the catalog.
+- Same-chart aspects appear once. Phase labels now center on their nominal angles. Expect changes near boundaries.
+- Rust callers with exhaustive matches on `Planet` should handle `MeanNode` (ID 10). The standard chart still includes the true node (ID 11) separately from the ten bodies.
+- Low-level batch and reverse Julian results are JavaScript Maps. Rust cusps are indexed 1–12. JavaScript returns a 12-element array starting at index 0.
 
 ## License
 
-GPL-3.0 - see [LICENSE](LICENSE)
-
-## Acknowledgments
-
-Algorithms derived from:
-- Moshier's analytical ephemeris methods
-- VSOP87 planetary theory
-- ELP2000 lunar theory
+GPL-3.0. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

@@ -5,7 +5,7 @@
 use tailored_ephemeris::{calc_ut, calc_houses, julian, Planet};
 
 /// Reference values from Swiss Ephemeris (swetest -b1.1.2000 -ut12:00 -eswe)
-/// Format: (longitude, speed, distance)
+/// Format: (planet, longitude, speed)
 const SE_REFERENCE_J2000: [(Planet, f64, f64); 11] = [
     (Planet::Sun, 280.3689197, 1.0194321),
     (Planet::Moon, 223.3237754, 12.0211827),
@@ -87,9 +87,7 @@ fn test_accuracy_j2000() {
     println!("Max error: {:.1} arcmin ({:.0} arcsec)", max_error_arcmin, max_error_arcmin * 60.0);
     println!("Avg error: {:.1} arcsec", total_error / count as f64);
 
-    // For horoscope purposes, 1 degree accuracy is acceptable
-    // Professional astrology typically uses 1 arcminute
-    assert!(max_error_arcmin < 60.0, "Error exceeds 1 degree");
+    assert!(max_error_arcmin < 1.0, "Error exceeds 1 arcminute");
 }
 
 /// Helper function to run accuracy test for a given date and reference data
@@ -136,18 +134,14 @@ fn run_accuracy_test(year: i32, month: i32, day: i32, hour: f64,
 fn test_accuracy_1925() {
     let (max_err, _avg_err) = run_accuracy_test(1925, 1, 1, 12.0, &SE_REFERENCE_1925,
                                                  "1925-01-01 12:00 UT (100 years back)");
-    // For dates 100 years from J2000, outer planets can have up to ~1.5° error
-    // due to accumulated perturbation effects. This is acceptable for horoscope
-    // purposes where zodiac signs are 30° wide and aspect orbs are 1-8°.
-    assert!(max_err < 90.0, "Error exceeds 1.5 degrees for 1925");
+    assert!(max_err < 1.0, "Error exceeds 1 arcminute");
 }
 
 #[test]
 fn test_accuracy_2035() {
     let (max_err, _avg_err) = run_accuracy_test(2035, 1, 1, 12.0, &SE_REFERENCE_2035,
                                                  "2035-01-01 12:00 UT (10 years future)");
-    // For dates within 35 years of J2000, expect better accuracy
-    assert!(max_err < 45.0, "Error exceeds 0.75 degrees for 2035");
+    assert!(max_err < 1.0, "Error exceeds 1 arcminute");
 }
 
 #[test]

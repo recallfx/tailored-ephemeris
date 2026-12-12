@@ -23,5 +23,6 @@
     "wasm",
     "horoscope",
     "astronomy"
-  ]
+  ],
+  "type": "module"
 }

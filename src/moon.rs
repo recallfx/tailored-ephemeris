@@ -1,6 +1,6 @@
 //! Moon position calculations using simplified ELP2000 theory
 //!
-//! Accuracy: ~10 arcseconds, sufficient for horoscope purposes.
+//! Mean ecliptic series with nutation added for apparent longitude.
 
 use crate::constants::*;
 use crate::math::*;
@@ -8,6 +8,14 @@ use crate::{Position, Result};
 
 /// Calculate Moon position (geocentric ecliptic)
 pub fn calc_moon(jd_et: f64, calc_speed: bool) -> Result<Position> {
+    crate::with_speed(jd_et, calc_speed, |jd| {
+        let mut p = geometric(jd);
+        p.longitude = deg_norm(p.longitude + nutation(jd).0);
+        Ok(p)
+    })
+}
+
+pub(crate) fn geometric(jd_et:f64) -> Position {
     let t = (jd_et - J2000) / DAYS_PER_CENTURY;
 
     // Fundamental arguments (degrees)
@@ -221,23 +229,12 @@ pub fn calc_moon(jd_et: f64, calc_speed: bool) -> Result<Position> {
     let latitude = (sum_b + ab) / 1000000.0;
     let distance = (385000.56 + sum_r / 1000.0) / AU_KM; // Convert km to AU
 
-    // Speed calculation
-    let speed = if calc_speed {
-        let dt = 0.01;
-        let pos2 = calc_moon(jd_et + dt, false)?;
-        angle_diff(pos2.longitude, longitude) / dt
-    } else {
-        0.0
-    };
-
-    Ok(Position {
+    Position {
         longitude,
         latitude,
         distance,
-        speed_longitude: speed,
-        speed_latitude: 0.0,
-        speed_distance: 0.0,
-    })
+        ..Position::default()
+    }
 }
 
 #[cfg(test)]

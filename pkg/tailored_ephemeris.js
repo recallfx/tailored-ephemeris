@@ -139,121 +139,93 @@ if (Symbol.dispose) SE.prototype[Symbol.dispose] = SE.prototype.free;
  * @param {number} hour
  * @param {number} lat
  * @param {number} lon
- * @returns {any}
+ * @returns {{ sunSign: string; moonSign: string; risingSign: string }}
  */
 export function calculateChart(year, month, day, hour, lat, lon) {
     const ret = wasm.calculateChart(year, month, day, hour, lat, lon);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
- * Compute aspects within a single chart (mundane aspects)
- *
- * # Arguments
- * * `jd_ut` - Julian Day in Universal Time
- *
- * # Returns
- * Array of aspects between planets at that moment
  * @param {number} jd_ut
- * @returns {any}
+ * @returns {Aspect[]}
  */
 export function computeMundaneAspects(jd_ut) {
     const ret = wasm.computeMundaneAspects(jd_ut);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
- * Compute aspects within a single chart (mundane aspects) with configurable orbs
- *
- * # Arguments
- * * `jd_ut` - Julian Day in Universal Time
- * * `orb_config` - Object with orb settings
- *
- * # Returns
- * Array of aspects between planets at that moment
  * @param {number} jd_ut
- * @param {any} orb_config
- * @returns {any}
+ * @param {OrbConfig} orb_config
+ * @returns {Aspect[]}
  */
 export function computeMundaneAspectsWithOrbs(jd_ut, orb_config) {
     const ret = wasm.computeMundaneAspectsWithOrbs(jd_ut, orb_config);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
- * Compute natal chart aspects with configurable orbs
- *
- * # Arguments
- * * `jd_ut` - Julian Day in Universal Time
- * * `lat` - Geographic latitude
- * * `lon` - Geographic longitude
- * * `orb_config` - Object with orb settings
- *
- * # Returns
- * Array of aspects between natal planets
  * @param {number} jd_ut
  * @param {number} lat
  * @param {number} lon
- * @param {any} orb_config
- * @returns {any}
+ * @param {OrbConfig} orb_config
+ * @returns {Aspect[]}
  */
 export function computeNatalAspectsWithOrbs(jd_ut, lat, lon, orb_config) {
     const ret = wasm.computeNatalAspectsWithOrbs(jd_ut, lat, lon, orb_config);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
- * Compute aspects between transit and natal positions
- *
- * # Arguments
- * * `jd_transit` - Julian Day for transit positions
- * * `natal_positions` - JSON array of natal positions (from getNatalChart().planets)
- *
- * # Returns
- * Array of aspects found between transit and natal charts
  * @param {number} jd_transit
- * @param {any} natal_positions
- * @returns {any}
+ * @param {PlanetPosition[]} natal_positions
+ * @returns {Aspect[]}
  */
 export function computeTransitAspects(jd_transit, natal_positions) {
     const ret = wasm.computeTransitAspects(jd_transit, natal_positions);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
- * Compute aspects between transit and natal positions with configurable orbs
- *
- * # Arguments
- * * `jd_transit` - Julian Day for transit positions
- * * `natal_positions` - JSON array of natal positions (from getNatalChart().planets)
- * * `orb_config` - Object with orb settings: { conjunction, opposition, square, trine, sextile, quincunx, semiSextile, semiSquare, sesquiquadrate, quintile }
- *
- * # Returns
- * Array of aspects found between transit and natal charts
- *
- * # Example orb_config
- * ```javascript
- * {
- *   conjunction: 8,
- *   opposition: 8,
- *   square: 8,
- *   trine: 8,
- *   sextile: 6,
- *   quincunx: 5,
- *   semiSextile: 4,
- *   semiSquare: 4,
- *   sesquiquadrate: 4,
- *   quintile: 4
- * }
- * ```
  * @param {number} jd_transit
- * @param {any} natal_positions
- * @param {any} orb_config
- * @returns {any}
+ * @param {PlanetPosition[]} natal_positions
+ * @param {OrbConfig} orb_config
+ * @returns {Aspect[]}
  */
 export function computeTransitAspectsWithOrbs(jd_transit, natal_positions, orb_config) {
     const ret = wasm.computeTransitAspectsWithOrbs(jd_transit, natal_positions, orb_config);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {number} jd
+ * @returns {number | undefined}
+ */
+export function eclipsePeakOnDate(jd) {
+    const ret = wasm.eclipsePeakOnDate(jd);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    return ret[0] === 0 ? undefined : ret[1];
 }
 
 /**
@@ -261,11 +233,14 @@ export function computeTransitAspectsWithOrbs(jd_transit, natal_positions, orb_c
  *
  * Returns array of planet positions with sign, degree, and retrograde status
  * @param {number} jd_ut
- * @returns {any}
+ * @returns {PlanetPosition[]}
  */
 export function getAllPlanetaryPositions(jd_ut) {
     const ret = wasm.getAllPlanetaryPositions(jd_ut);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -280,15 +255,21 @@ export function getAllPlanetaryPositions(jd_ut) {
  * @returns {string}
  */
 export function getEclipseType(jd_ut) {
-    let deferred1_0;
-    let deferred1_1;
+    let deferred2_0;
+    let deferred2_1;
     try {
         const ret = wasm.getEclipseType(jd_ut);
-        deferred1_0 = ret[0];
-        deferred1_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
+        var ptr1 = ret[0];
+        var len1 = ret[1];
+        if (ret[3]) {
+            ptr1 = 0; len1 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred2_0 = ptr1;
+        deferred2_1 = len1;
+        return getStringFromWasm0(ptr1, len1);
     } finally {
-        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
     }
 }
 
@@ -304,11 +285,14 @@ export function getEclipseType(jd_ut) {
  * # Returns
  * Heliocentric chart with planets array
  * @param {number} jd_ut
- * @returns {any}
+ * @returns {{ planets: PlanetPosition[] }}
  */
 export function getHeliocentricChart(jd_ut) {
     const ret = wasm.getHeliocentricChart(jd_ut);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -324,11 +308,14 @@ export function getHeliocentricChart(jd_ut) {
  * # Returns
  * Array of planet positions with sign, degree, speed, and isRetrograde (always false)
  * @param {number} jd_ut
- * @returns {any}
+ * @returns {PlanetPosition[]}
  */
 export function getHeliocentricPositions(jd_ut) {
     const ret = wasm.getHeliocentricPositions(jd_ut);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -343,15 +330,21 @@ export function getHeliocentricPositions(jd_ut) {
  * @returns {string}
  */
 export function getMoonPhase(jd_ut) {
-    let deferred1_0;
-    let deferred1_1;
+    let deferred2_0;
+    let deferred2_1;
     try {
         const ret = wasm.getMoonPhase(jd_ut);
-        deferred1_0 = ret[0];
-        deferred1_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
+        var ptr1 = ret[0];
+        var len1 = ret[1];
+        if (ret[3]) {
+            ptr1 = 0; len1 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred2_0 = ptr1;
+        deferred2_1 = len1;
+        return getStringFromWasm0(ptr1, len1);
     } finally {
-        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
     }
 }
 
@@ -368,11 +361,14 @@ export function getMoonPhase(jd_ut) {
  * @param {number} jd_ut
  * @param {number} lat
  * @param {number} lon
- * @returns {any}
+ * @returns {NatalChart}
  */
 export function getNatalChart(jd_ut, lat, lon) {
     const ret = wasm.getNatalChart(jd_ut, lat, lon);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -392,11 +388,14 @@ export function getPlanetInHouse(planet_longitude, house_cusps) {
     const ptr0 = passArrayF64ToWasm0(house_cusps, wasm.__wbindgen_malloc);
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.getPlanetInHouse(planet_longitude, ptr0, len0);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0];
 }
 
 /**
- * Get planetary hour ruler
+ * Legacy equal clock hours. Use planetaryHourAt for sunrise-based hours.
  *
  * # Arguments
  * * `year` - Year
@@ -413,15 +412,21 @@ export function getPlanetInHouse(planet_longitude, house_cusps) {
  * @returns {string}
  */
 export function getPlanetaryHourRuler(year, month, day, hour) {
-    let deferred1_0;
-    let deferred1_1;
+    let deferred2_0;
+    let deferred2_1;
     try {
         const ret = wasm.getPlanetaryHourRuler(year, month, day, hour);
-        deferred1_0 = ret[0];
-        deferred1_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
+        var ptr1 = ret[0];
+        var len1 = ret[1];
+        if (ret[3]) {
+            ptr1 = 0; len1 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred2_0 = ptr1;
+        deferred2_1 = len1;
+        return getStringFromWasm0(ptr1, len1);
     } finally {
-        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
     }
 }
 
@@ -437,15 +442,21 @@ export function getPlanetaryHourRuler(year, month, day, hour) {
  * @returns {string}
  */
 export function getSignFromLongitude(longitude) {
-    let deferred1_0;
-    let deferred1_1;
+    let deferred2_0;
+    let deferred2_1;
     try {
         const ret = wasm.getSignFromLongitude(longitude);
-        deferred1_0 = ret[0];
-        deferred1_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
+        var ptr1 = ret[0];
+        var len1 = ret[1];
+        if (ret[3]) {
+            ptr1 = 0; len1 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred2_0 = ptr1;
+        deferred2_1 = len1;
+        return getStringFromWasm0(ptr1, len1);
     } finally {
-        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
     }
 }
 
@@ -462,7 +473,10 @@ export function getSignFromLongitude(longitude) {
  */
 export function isEclipse(jd_ut) {
     const ret = wasm.isEclipse(jd_ut);
-    return ret !== 0;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] !== 0;
 }
 
 /**
@@ -478,7 +492,92 @@ export function isEclipse(jd_ut) {
  */
 export function isVoidOfCourseMoon(jd_ut) {
     const ret = wasm.isVoidOfCourseMoon(jd_ut);
-    return ret !== 0;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] !== 0;
+}
+
+/**
+ * @param {number} jd
+ * @param {number} first
+ * @param {number} second
+ * @param {number} angle
+ * @param {number} days
+ * @returns {number | undefined}
+ */
+export function nextAspect(jd, first, second, angle, days) {
+    const ret = wasm.nextAspect(jd, first, second, angle, days);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    return ret[0] === 0 ? undefined : ret[1];
+}
+
+/**
+ * @param {number} jd
+ * @param {number} id
+ * @param {number} days
+ * @returns {number | undefined}
+ */
+export function nextIngress(jd, id, days) {
+    const ret = wasm.nextIngress(jd, id, days);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    return ret[0] === 0 ? undefined : ret[1];
+}
+
+/**
+ * @param {number} jd
+ * @param {number} angle
+ * @returns {number}
+ */
+export function nextMoonPhase(jd, angle) {
+    const ret = wasm.nextMoonPhase(jd, angle);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0];
+}
+
+/**
+ * @param {number} jd
+ * @param {number} id
+ * @param {number} days
+ * @returns {number | undefined}
+ */
+export function nextStation(jd, id, days) {
+    const ret = wasm.nextStation(jd, id, days);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    return ret[0] === 0 ? undefined : ret[1];
+}
+
+/**
+ * @param {number} jd
+ * @param {number} lat
+ * @param {number} lon
+ * @returns {string}
+ */
+export function planetaryHourAt(jd, lat, lon) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ret = wasm.planetaryHourAt(jd, lat, lon);
+        var ptr1 = ret[0];
+        var len1 = ret[1];
+        if (ret[3]) {
+            ptr1 = 0; len1 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred2_0 = ptr1;
+        deferred2_1 = len1;
+        return getStringFromWasm0(ptr1, len1);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
 }
 
 /**
@@ -494,11 +593,14 @@ export function isVoidOfCourseMoon(jd_ut) {
  * @param {number} jd_ut
  * @param {number} ipl
  * @param {number | null} [iflag]
- * @returns {any}
+ * @returns {Position}
  */
 export function swe_calc_ut(jd_ut, ipl, iflag) {
     const ret = wasm.swe_calc_ut(jd_ut, ipl, isLikeNone(iflag) ? 0x100000001 : (iflag) >> 0);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -509,14 +611,17 @@ export function swe_calc_ut(jd_ut, ipl, iflag) {
  * * `iflag` - Calculation flags
  *
  * # Returns
- * Object with all planet positions
+ * Map with all planet positions
  * @param {number} jd_ut
  * @param {number | null} [iflag]
- * @returns {any}
+ * @returns {Map<number, Position>}
  */
 export function swe_calc_ut_all(jd_ut, iflag) {
     const ret = wasm.swe_calc_ut_all(jd_ut, isLikeNone(iflag) ? 0x100000001 : (iflag) >> 0);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -528,17 +633,20 @@ export function swe_calc_ut_all(jd_ut, iflag) {
  * * `iflag` - Calculation flags
  *
  * # Returns
- * Object mapping planet numbers to position objects
+ * Map from planet numbers to position objects
  * @param {number} jd_ut
  * @param {Int32Array} planets
  * @param {number | null} [iflag]
- * @returns {any}
+ * @returns {Map<number, Position>}
  */
 export function swe_calc_ut_batch(jd_ut, planets, iflag) {
     const ptr0 = passArray32ToWasm0(planets, wasm.__wbindgen_malloc);
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.swe_calc_ut_batch(jd_ut, ptr0, len0, isLikeNone(iflag) ? 0x100000001 : (iflag) >> 0);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -566,21 +674,24 @@ export function swe_get_planet_name(ipl) {
  * * `jd_ut` - Julian Day in Universal Time
  * * `lat` - Geographic latitude in degrees
  * * `lon` - Geographic longitude in degrees
- * * `hsys` - House system (only 'P' for Placidus supported, ignored)
+ * * `hsys` - House system (only 'P' for Placidus supported)
  *
  * # Returns
  * Object with cusps array (12 elements), ascendant, mc, armc, vertex
  * @param {number} jd_ut
  * @param {number} lat
  * @param {number} lon
- * @param {string | null} [_hsys]
- * @returns {any}
+ * @param {string | null} [hsys]
+ * @returns {Houses}
  */
-export function swe_houses(jd_ut, lat, lon, _hsys) {
-    var ptr0 = isLikeNone(_hsys) ? 0 : passStringToWasm0(_hsys, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+export function swe_houses(jd_ut, lat, lon, hsys) {
+    var ptr0 = isLikeNone(hsys) ? 0 : passStringToWasm0(hsys, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     var len0 = WASM_VECTOR_LEN;
     const ret = wasm.swe_houses(jd_ut, lat, lon, ptr0, len0);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -615,14 +726,17 @@ export function swe_julday(year, month, day, hour, gregflag) {
  * * `gregflag` - Calendar flag: 1 for Gregorian (default), 0 for Julian
  *
  * # Returns
- * Object with year, month, day, hour
+ * Map with year, month, day, hour
  * @param {number} jd
  * @param {number | null} [gregflag]
- * @returns {any}
+ * @returns {Map<string, number>}
  */
 export function swe_revjul(jd, gregflag) {
     const ret = wasm.swe_revjul(jd, isLikeNone(gregflag) ? 0x100000001 : (gregflag) >> 0);
-    return ret;
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 function __wbg_get_imports() {
@@ -631,6 +745,13 @@ function __wbg_get_imports() {
         __wbg_Error_8c4e43fe74559d73: function(arg0, arg1) {
             const ret = Error(getStringFromWasm0(arg0, arg1));
             return ret;
+        },
+        __wbg_String_8f0eb39a4a4c2f66: function(arg0, arg1) {
+            const ret = String(arg1);
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
         },
         __wbg___wbindgen_boolean_get_bbbb1c18aa2f5e25: function(arg0) {
             const v = arg0;
@@ -650,6 +771,10 @@ function __wbg_get_imports() {
         },
         __wbg___wbindgen_is_function_0095a73b8b156f76: function(arg0) {
             const ret = typeof(arg0) === 'function';
+            return ret;
+        },
+        __wbg___wbindgen_is_null_ac34f5003991759a: function(arg0) {
+            const ret = arg0 === null;
             return ret;
         },
         __wbg___wbindgen_is_object_5ae8e5880f2c1fbd: function(arg0) {
@@ -998,6 +1123,12 @@ function passStringToWasm0(arg, malloc, realloc) {
 
     WASM_VECTOR_LEN = offset;
     return ptr;
+}
+
+function takeFromExternrefTable0(idx) {
+    const value = wasm.__wbindgen_externrefs.get(idx);
+    wasm.__externref_table_dealloc(idx);
+    return value;
 }
 
 let cachedTextDecoder = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true });

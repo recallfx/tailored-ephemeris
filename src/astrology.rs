@@ -292,14 +292,8 @@ pub fn get_sign_degree(longitude: f64) -> f64 {
 
 /// Calculate moon phase from Sun and Moon longitudes
 pub fn get_moon_phase(sun_longitude: f64, moon_longitude: f64) -> MoonPhase {
-    let mut diff = moon_longitude - sun_longitude;
-    if diff < 0.0 {
-        diff += 360.0;
-    }
-    if diff >= 360.0 {
-        diff -= 360.0;
-    }
-
+    // Eight sectors centered on conjunction, quarters and opposition.
+    let diff = crate::deg_norm(moon_longitude - sun_longitude + 22.5);
     if diff < 45.0 {
         MoonPhase::NewMoon
     } else if diff < 90.0 {
@@ -326,15 +320,24 @@ pub fn calculate_moon_phase(jd: f64) -> Result<MoonPhase> {
     Ok(get_moon_phase(sun.longitude, moon.longitude))
 }
 
-/// Maximum Sun-Moon orb for eclipse detection. With 6-hour sampling resolution,
-/// the closest sample to an exact syzygy is at most ~3° off. A threshold of 8°
-/// provides ample margin while rejecting false positives where the Moon is near
-/// a node but not yet in conjunction/opposition (e.g., 2026-03-18 had conj=10.4°).
-const ECLIPSE_SYZYGY_ORB: f64 = 8.0;
-/// Solar eclipse limit: the Moon must be within ~11.5° of a node for any
-/// type of solar eclipse (partial, annular, or total) to occur.
-const SOLAR_ECLIPSE_NODE_ORB: f64 = 11.5;
-const LUNAR_ECLIPSE_NODE_ORB: f64 = 12.0;
+const ECLIPSES: &[(i32, u32, EclipseType)] = include!("data/eclipses.rs");
+
+/// Global greatest eclipse on this UT date, including penumbral events.
+/// Returns the UT Julian day of maximum and type. Coverage is 1901–2100.
+pub fn eclipse_on_date(jd: f64) -> Result<Option<(f64, EclipseType)>> {
+    crate::validate_jd(jd)?;
+    if !(crate::julday_greg(1901, 1, 1, 0.)..crate::julday_greg(2101, 1, 1, 0.)).contains(&jd) {
+        return Err(crate::Error::OutOfRange);
+    }
+    let day = (jd + 0.5).floor() as i32;
+    Ok(ECLIPSES
+        .binary_search_by_key(&day, |row| row.0)
+        .ok()
+        .map(|i| {
+            let (_, seconds, kind) = ECLIPSES[i];
+            (day as f64 - 0.5 + seconds as f64 / 86400., kind)
+        }))
+}
 
 fn angular_distance(lon1: f64, lon2: f64) -> f64 {
     let mut diff = (lon1 - lon2).abs() % 360.0;
@@ -350,72 +353,53 @@ fn distance_to_nearest_node(moon_longitude: f64, north_node_longitude: f64) -> f
         .min(angular_distance(moon_longitude, south_node_longitude))
 }
 
-/// Detect whether a given moment is near a solar or lunar eclipse.
-///
-/// Uses a simple astrology-oriented rule set:
-/// - Solar eclipse: New Moon + Moon near node
-/// - Lunar eclipse: Full Moon + Moon near node
+/// Within six hours of maximum on its UT date (1901–2100).
+/// This calendar window does not indicate local visibility or duration.
 pub fn detect_eclipse(jd: f64) -> Result<Option<EclipseInfo>> {
+    let Some(eclipse_type) = get_eclipse_type(jd)? else {
+        return Ok(None);
+    };
     let sun = calc_ut(jd, Planet::Sun, false)?;
     let moon = calc_ut(jd, Planet::Moon, false)?;
     let node = calc_ut(jd, Planet::TrueNode, false)?;
-
-    let sun_moon_angle = angular_distance(sun.longitude, moon.longitude);
-    let conjunction_orb = sun_moon_angle;
-    let opposition_orb = (sun_moon_angle - 180.0).abs();
-    let node_orb = distance_to_nearest_node(moon.longitude, node.longitude);
-
-    if conjunction_orb <= ECLIPSE_SYZYGY_ORB && node_orb <= SOLAR_ECLIPSE_NODE_ORB {
-        return Ok(Some(EclipseInfo {
-            eclipse_type: EclipseType::Solar,
-            sun_moon_orb: conjunction_orb,
-            node_orb,
-        }));
-    }
-
-    if opposition_orb <= ECLIPSE_SYZYGY_ORB && node_orb <= LUNAR_ECLIPSE_NODE_ORB {
-        return Ok(Some(EclipseInfo {
-            eclipse_type: EclipseType::Lunar,
-            sun_moon_orb: opposition_orb,
-            node_orb,
-        }));
-    }
-
-    Ok(None)
+    let separation = angular_distance(sun.longitude, moon.longitude);
+    Ok(Some(EclipseInfo {
+        eclipse_type,
+        sun_moon_orb: match eclipse_type {
+            EclipseType::Solar => separation,
+            EclipseType::Lunar => 180. - separation,
+        },
+        node_orb: distance_to_nearest_node(moon.longitude, node.longitude),
+    }))
 }
 
 /// Get eclipse type at a given moment, if any.
 pub fn get_eclipse_type(jd: f64) -> Result<Option<EclipseType>> {
-    Ok(detect_eclipse(jd)?.map(|e| e.eclipse_type))
+    Ok(eclipse_on_date(jd)?
+        .filter(|(peak, _)| (jd - peak).abs() <= 0.25)
+        .map(|(_, kind)| kind))
 }
 
 /// True when the moment is near a solar or lunar eclipse.
 pub fn is_eclipse(jd: f64) -> Result<bool> {
-    Ok(detect_eclipse(jd)?.is_some())
+    Ok(get_eclipse_type(jd)?.is_some())
 }
 
-/// Get planetary hour ruler for a given date/time
+/// Legacy equal clock hours starting at midnight. For unequal hours use
+/// [crate::events::planetary_hour_at] with geographic coordinates.
 pub fn get_planetary_hour_ruler(year: i32, month: i32, day: i32, hour: u32) -> &'static str {
-    // Calculate day of week (0 = Sunday)
-    // Using Zeller's congruence (simplified for Gregorian)
-    let mut y = year;
-    let mut m = month;
-    if m < 3 {
-        m += 12;
-        y -= 1;
-    }
-    let q = day;
-    let k = y % 100;
-    let j = y / 100;
-    let h = (q + (13 * (m + 1)) / 5 + k + k / 4 + j / 4 - 2 * j) % 7;
-    let day_of_week = ((h + 6) % 7) as usize; // Convert to 0=Sunday
+    let jd = crate::julday_greg(year, month, day, 0.);
+    hour_ruler(jd, hour)
+}
 
+pub(crate) fn hour_ruler(local_date: f64, hour: u32) -> &'static str {
+    let day_of_week = (local_date + 1.5).floor().rem_euclid(7.) as usize;
     let day_ruler = DAY_RULERS[day_of_week];
     let start_index = CHALDEAN_ORDER
         .iter()
         .position(|&p| p == day_ruler)
         .unwrap_or(0);
-    let hour_index = (start_index + hour as usize) % 7;
+    let hour_index = (start_index + (hour % 7) as usize) % 7;
 
     CHALDEAN_ORDER[hour_index]
 }
@@ -432,22 +416,18 @@ fn check_aspect(lon1: f64, lon2: f64, aspect: AspectType, orb: f64) -> Option<f6
     }
 }
 
-/// Compute aspects between two sets of positions with configurable orbs
+/// Pass the same slice twice for unique pairs with both bodies moving.
+/// Otherwise chart1 is moving and chart2 is fixed (e.g. natal positions).
 pub fn compute_aspects_with_orbs(
     chart1: &[PlanetPosition],
     chart2: &[PlanetPosition],
     orb_config: &OrbConfig,
 ) -> Vec<ComputedAspect> {
     let mut aspects = Vec::new();
-    let same_chart = std::ptr::eq(chart1.as_ptr(), chart2.as_ptr());
-
-    for p1 in chart1 {
-        for p2 in chart2 {
-            // Skip same planet if same chart
-            if same_chart && p1.planet_key == p2.planet_key {
-                continue;
-            }
-
+    let same_chart = std::ptr::eq(chart1, chart2);
+    for (i, p1) in chart1.iter().enumerate() {
+        let start = if same_chart { i + 1 } else { 0 };
+        for p2 in &chart2[start..] {
             for &aspect_type in AspectType::all() {
                 let orb = orb_config.get_orb(aspect_type);
                 if let Some(actual_orb) = check_aspect(p1.longitude, p2.longitude, aspect_type, orb)
@@ -459,13 +439,11 @@ pub fn compute_aspects_with_orbs(
                         p1.speed
                     };
 
-                    let mut diff = (p1.longitude - p2.longitude).abs();
-                    if diff > 180.0 {
-                        diff = 360.0 - diff;
-                    }
-
-                    let is_applying = (diff > aspect_type.angle() && relative_speed < 0.0)
-                        || (diff < aspect_type.angle() && relative_speed > 0.0);
+                    let signed = crate::math::angle_diff(p1.longitude, p2.longitude);
+                    let error = signed.abs() - aspect_type.angle();
+                    let is_applying = error * signed.signum() * relative_speed < 0.
+                        && signed.abs() != 180.
+                        && signed != 0.;
 
                     aspects.push(ComputedAspect {
                         planet1_key: p1.planet_key,
@@ -603,67 +581,34 @@ pub fn get_heliocentric_chart(jd: f64) -> Result<HeliocentricChart> {
     Ok(HeliocentricChart { planets })
 }
 
-/// Check if Moon is void-of-course
-/// VoC = Moon won't make major aspects before leaving current sign
+/// No exact major lunar aspect remains before the next sign ingress.
 pub fn is_void_of_course_moon(jd: f64) -> Result<bool> {
-    let positions = get_all_planetary_positions(jd)?;
-    let moon = positions.iter().find(|p| p.planet_key == "moon").unwrap();
-
-    let degrees_until_sign_change = 30.0 - moon.sign_degree;
-
-    // Quick check: if very close to sign boundary with slow speed
-    if degrees_until_sign_change < 2.0 && moon.speed.abs() < 0.4 {
-        return Ok(true);
-    }
-
-    // Check for applying major aspects
-    let major_aspects = [0.0, 60.0, 90.0, 120.0, 180.0];
-    let orb = 8.0;
-
-    for planet in &positions {
-        if planet.planet_key == "moon" {
-            continue;
-        }
-
-        let mut angle = (moon.longitude - planet.longitude).abs();
-        if angle > 180.0 {
-            angle = 360.0 - angle;
-        }
-
-        for &aspect_angle in &major_aspects {
-            let diff = (angle - aspect_angle).abs();
-            if diff < orb {
-                // Moon is applying to an aspect, not VoC
-                return Ok(false);
-            }
-        }
-    }
-
-    // In last 5 degrees with no aspects found
-    Ok(degrees_until_sign_change < 5.0)
+    crate::events::void_of_course(jd)
 }
 
-/// Get which house a planet occupies
+/// House number (1–12), or 0 for an invalid longitude or cusp sequence.
 pub fn get_planet_in_house(longitude: f64, house_cusps: &[HouseCusp]) -> u8 {
+    if !longitude.is_finite() || house_cusps.len() != 12 {
+        return 0;
+    }
+    let mut total = 0.;
+    let mut house = 0;
     for i in 0..12 {
-        let current = &house_cusps[i];
-        let next = &house_cusps[(i + 1) % 12];
-
-        let current_cusp = current.cusp_longitude;
-        let next_cusp = next.cusp_longitude;
-
-        if current_cusp < next_cusp {
-            if longitude >= current_cusp && longitude < next_cusp {
-                return (i + 1) as u8;
-            }
-        } else {
-            // House overlaps 0° (Aries point)
-            if longitude >= current_cusp || longitude < next_cusp {
-                return (i + 1) as u8;
-            }
+        let start = house_cusps[i].cusp_longitude;
+        let span = crate::deg_norm(house_cusps[(i + 1) % 12].cusp_longitude - start);
+        if !span.is_finite() || span == 0. {
+            return 0;
+        }
+        total += span;
+        if crate::deg_norm(longitude - start) < span {
+            house = i as u8 + 1;
         }
     }
-    1 // Fallback
+    if (total - 360.).abs() > 1e-8 {
+        0
+    } else {
+        house
+    }
 }
 
 #[cfg(test)]
@@ -783,6 +728,8 @@ mod tests {
         let pos1 = PlanetPosition {
             planet_key: "sun",
             longitude: 0.0,
+            latitude: 0.0,
+            distance: 1.0,
             sign_key: "aries",
             sign_degree: 0.0,
             is_retrograde: false,
@@ -791,6 +738,8 @@ mod tests {
         let pos2 = PlanetPosition {
             planet_key: "moon",
             longitude: 95.0, // 5° past exact square
+            latitude: 0.0,
+            distance: 1.0,
             sign_key: "cancer",
             sign_degree: 5.0,
             is_retrograde: false,
